@@ -1,0 +1,87 @@
+# =============================================================================
+# Loki Configuration — Log Aggregation
+# =============================================================================
+#
+# Loki is a log aggregation system designed to be resource-efficient.
+# Unlike Elasticsearch, Loki does NOT full-text index log lines.
+# It only indexes metadata (labels: service, level) and stores
+# compressed log chunks. This makes it much lighter on RAM and disk.
+#
+# Query model: first filter by labels ({service="app", level="ERROR"}),
+# then optionally grep within the matching streams.
+# =============================================================================
+
+# Single-tenant mode — no authentication required.
+# For production with multiple teams, set to true and configure tenants.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+
+common:
+  instance_addr: 127.0.0.1
+  # All Loki data (chunks, indexes, rules) is stored in this directory.
+  # Mapped to a Docker named volume for persistence.
+  path_prefix: /loki
+  storage:
+    # Filesystem storage — the simplest option for single-node deployments.
+    # In production at scale, you would use S3, GCS, or Azure Blob Storage.
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  # No replication — single instance.
+  # For production clusters with multiple Loki nodes, set this to 3.
+  replication_factor: 1
+  ring:
+    kvstore:
+      # In-memory ring — no distributed coordination (etcd, consul) needed
+      # when running a single Loki instance.
+      store: inmemory
+
+query_range:
+  results_cache:
+    cache:
+      # Built-in query results cache — speeds up repeated dashboard loads.
+      # Trading 100 MB of RAM for significantly faster repeat queries.
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+schema_config:
+  configs:
+    - from: 2020-10-24
+      # TSDB index — the newest and most performant index format in Loki.
+      store: tsdb
+      object_store: filesystem
+      # Schema v13 — the latest version, required for the TSDB store.
+      schema: v13
+      index:
+        prefix: index_
+        # One index file per day — a balance between write performance
+        # (fewer files to update) and query speed (not too much data per file).
+        period: 24h
+
+ruler:
+  alertmanager_url: http://localhost:9093
+
+limits_config:
+  # 7 days of log retention (vs. 30 days for metrics in Prometheus).
+  # Why shorter? Logs contain full text and are far more expensive on disk
+  # than metrics (which are just numbers + timestamps). 7 days is usually enough
+  # for investigating recent incidents.
+  retention_period: 168h
+
+# Compactor — a background process that enforces the retention policy.
+# It periodically scans stored chunks and deletes those older than
+# retention_period. Without it, old logs would never be cleaned up.
+compactor:
+  working_directory: /loki/compactor
+  # Check for expired data every 10 minutes.
+  compaction_interval: 10m
+  retention_enabled: true
+  # Wait 2 hours before actually deleting — a safety buffer in case
+  # you need to recover recently "expired" logs.
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+  delete_request_store: filesystem

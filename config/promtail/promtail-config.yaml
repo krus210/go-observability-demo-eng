@@ -1,0 +1,91 @@
+# =============================================================================
+# Promtail Configuration — Log Forwarding Agent
+# =============================================================================
+#
+# Promtail is a lightweight agent that:
+#   1. Automatically discovers Docker containers (Service Discovery)
+#   2. Reads their stdout/stderr logs
+#   3. Parses and labels log lines
+#   4. Sends them to Loki
+#
+# The application writes structured JSON logs to stdout (via slog.NewJSONHandler).
+# Docker captures stdout. Promtail reads Docker logs. Zero coupling in code.
+# =============================================================================
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+# The positions file tracks how far Promtail has read each log file.
+# On restart, it resumes from where it left off — no duplicate logs.
+positions:
+  filename: /tmp/positions.yaml
+
+# Loki endpoint — where to send collected logs.
+# Uses Docker DNS: "loki" resolves to the Loki container IP.
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    # =========================
+    # Service Discovery
+    # =========================
+    # Instead of hardcoding container names, Promtail connects to the Docker socket
+    # and automatically discovers all running containers.
+    # New containers are found within refresh_interval (5s).
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+
+    # =========================
+    # Relabeling
+    # =========================
+    # Transform Docker metadata into meaningful Loki labels.
+    # Labels are indexed by Loki — enabling fast filtering and cheap storage.
+    relabel_configs:
+      # Docker container names start with "/". Extract the full name
+      # as the "container" label (e.g., "/obs_demo_app" -> "obs_demo_app").
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/(.*)'
+        target_label: 'container'
+
+      # Extract just the service name from the container name prefix.
+      # "obs_demo_app" -> "app", "obs_demo_prometheus" -> "prometheus".
+      # This becomes the primary label for queries: {service="app"}.
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/obs_demo_(.*)'
+        target_label: 'service'
+
+      # IMPORTANT: keep logs only from our project's containers.
+      # Without this filter, Promtail would collect logs from unrelated
+      # containers (other projects, system containers, etc.).
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/obs_demo_.*'
+        action: keep
+
+    # =========================
+    # Pipeline Stages
+    # =========================
+    # Process log lines BEFORE sending them to Loki.
+    # Here we parse structured JSON logs into queryable fields.
+    pipeline_stages:
+      - match:
+          # Parse JSON only for the app service. Other services (prometheus,
+          # grafana) have their own log formats — parsing them as JSON would cause errors.
+          selector: '{service="app"}'
+          stages:
+            # Parse the JSON log line produced by Go's slog.NewJSONHandler.
+            # Example input: {"time":"...","level":"INFO","msg":"http request",...}
+            # Extract "level", "msg", and "time" from the JSON body.
+            - json:
+                expressions:
+                  level: level
+                  msg: msg
+                  time: time
+            # Promote "level" to a Loki label. This allows
+            # filtering logs by severity: {service="app", level="ERROR"}.
+            # Only promote fields you actually filter on —
+            # too many labels increase index size and Loki memory consumption.
+            - labels:
+                level:

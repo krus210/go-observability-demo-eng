@@ -1,0 +1,35 @@
+# =============================================================================
+# Grafana Datasources — Single Pane of Glass
+# =============================================================================
+#
+# Two datasources provide both metrics AND logs in a single UI:
+#   - Prometheus for metrics (counters, histograms, gauges)
+#   - Loki for logs (structured JSON from slog)
+#
+# No need to switch between tools — correlate spikes in error metrics
+# with actual log lines, all within a single Grafana dashboard.
+# =============================================================================
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    # Stable UID — dashboard JSON files reference this UID in their queries.
+    # Changing it will break all dashboard panels.
+    uid: prometheus
+    # Proxy mode: the Grafana server fetches data from Prometheus on behalf of
+    # the browser. The browser never contacts Prometheus directly —
+    # Prometheus does not need to be exposed outside the Docker network.
+    access: proxy
+    # Docker DNS resolves "prometheus" to the container IP.
+    url: http://prometheus:9090
+    # Default datasource — new dashboard panels will use Prometheus.
+    isDefault: true
+    editable: true
+
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: true

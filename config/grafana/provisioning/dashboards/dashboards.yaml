@@ -1,0 +1,30 @@
+# =============================================================================
+# Grafana Dashboard Provisioning
+# =============================================================================
+#
+# File-based provisioning: dashboards are stored as JSON files in git
+# and loaded automatically when Grafana starts.
+#
+# Why?
+#   - Dashboards are versioned alongside code — reproducible across environments.
+#   - No need to click through the UI to set up dashboards after a fresh deploy.
+#   - All team members get the same dashboards just by pulling the repository.
+# =============================================================================
+
+apiVersion: 1
+
+providers:
+  - name: 'default'
+    orgId: 1
+    folder: ''
+    # Load dashboards from JSON files on disk.
+    type: file
+    # Allow deleting dashboards from the Grafana UI if needed.
+    disableDeletion: false
+    # Grafana checks for new/updated dashboard files every 10 seconds.
+    # Edit a JSON file and Grafana picks up the change within 10s.
+    updateIntervalSeconds: 10
+    options:
+      # This path inside the container is mapped from the host via
+      # docker-compose volume: ./config/grafana/dashboards -> /var/lib/grafana/dashboards
+      path: /var/lib/grafana/dashboards
